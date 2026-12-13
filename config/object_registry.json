@@ -1,0 +1,21 @@
+{
+  "ITEM_001": {
+    "name": "red_cube",
+    "allowed_action": "PICK",
+    "grip_profile": "STANDARD",
+    "cube_size_mm": 50,
+    "qr_size_mm": 40
+  },
+  "ITEM_002": {
+    "name": "blue_cube",
+    "allowed_action": "PICK",
+    "grip_profile": "STANDARD",
+    "cube_size_mm": 50,
+    "qr_size_mm": 40
+  },
+  "ITEM_003": {
+    "name": "do_not_touch",
+    "allowed_action": "IGNORE",
+    "grip_profile": null
+  }
+}

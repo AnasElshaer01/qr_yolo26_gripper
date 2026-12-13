@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+runs/
+*.pt
+.env
+.pytest_cache/
+labels/
+*:Zone.Identifier
+.DS_Store
