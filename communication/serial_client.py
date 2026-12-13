@@ -145,16 +145,29 @@ class TcpLink(_LinkBase):
         self.timeout = timeout
         self.sock = None
 
+    def _connect_socket(self):
+        sock = socket.create_connection((self.host, self.port), timeout=3.0)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.settimeout(self.timeout)
+        return sock
+
+    def _drop_socket(self):
+        with self._write_lock:
+            sock, self.sock = self.sock, None
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
     def open(self):
         try:
-            self.sock = socket.create_connection((self.host, self.port), timeout=3.0)
+            self.sock = self._connect_socket()
         except OSError as exc:
             raise RuntimeError(
                 f"Could not connect to ESP32 over Wi-Fi at {self.host}:{self.port} ({exc}). "
                 "Make sure your laptop is connected to the ESP32 Wi-Fi network."
             ) from exc
-        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        self.sock.settimeout(self.timeout)
         self._running = True
         threading.Thread(target=self._reader, daemon=True).start()
         log("RX", f"Wi-Fi TCP connected to {self.host}:{self.port}")
@@ -162,30 +175,58 @@ class TcpLink(_LinkBase):
     def _reader(self):
         buf = b""
         while self._running:
+            sock = self.sock
+            if sock is None:
+                try:
+                    new_sock = self._connect_socket()
+                except OSError:
+                    log("WARN", f"Wi-Fi reconnecting to {self.host}:{self.port}...",
+                        throttle_key="wifi_reconn", every_s=2.0)
+                    time.sleep(1.0)
+                    continue
+                with self._write_lock:
+                    self.sock = new_sock
+                buf = b""
+                log("RX", f"Wi-Fi TCP reconnected to {self.host}:{self.port}")
+                continue
             try:
-                chunk = self.sock.recv(1024)
+                chunk = sock.recv(1024)
             except socket.timeout:
                 continue
             except OSError as exc:
                 if self._running:
-                    log("ERROR", f"Wi-Fi read failed: {exc}")
-                self._running = False
-                break
+                    log("WARN", f"Wi-Fi read failed ({exc}) - will reconnect",
+                        throttle_key="wifi_drop", every_s=2.0)
+                    self._drop_socket()
+                continue
             if not chunk:
                 if self._running:
-                    log("ERROR", "ESP32 Wi-Fi connection closed by remote")
-                self._running = False
-                break
+                    log("WARN", "ESP32 Wi-Fi connection dropped (possible ESP32 reboot/brownout) - reconnecting...",
+                        throttle_key="wifi_drop", every_s=2.0)
+                    self._drop_socket()
+                continue
             buf += chunk
             while b"\n" in buf:
                 raw, buf = buf.split(b"\n", 1)
                 self._handle_line(raw.decode("utf-8", errors="replace").strip())
 
     def send(self, line):
-        if self.sock is None:
-            raise RuntimeError("ESP32 Wi-Fi connection is not open.")
         with self._write_lock:
-            self.sock.sendall((line + "\n").encode("ascii"))
+            sock = self.sock
+            if sock is None:
+                log("WARN", f"Wi-Fi not connected, dropping '{line}'",
+                    throttle_key="wifi_drop_tx", every_s=2.0)
+                return
+            try:
+                sock.sendall((line + "\n").encode("ascii"))
+            except OSError as exc:
+                log("WARN", f"Wi-Fi send failed ({exc}) - reconnecting...",
+                    throttle_key="wifi_send_err", every_s=2.0)
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                self.sock = None
 
     def close(self):
         self._running = False
@@ -194,8 +235,4 @@ class TcpLink(_LinkBase):
                 self.send("STOP")
             except Exception:
                 pass
-            try:
-                self.sock.close()
-            except Exception:
-                pass
-            self.sock = None
+            self._drop_socket()

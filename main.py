@@ -195,9 +195,13 @@ def main():
             log_scene(scene)
 
             sensors = robot.sensors()
-            if sensors and (args.mode == "full" or args.virtual):
-                f_str = "--" if sensors.get("front") is None else f"{sensors['front']:.0f}"
-                log("SENSORS", f"front {f_str} cm", throttle_key="sens", every_s=1.0)
+            if args.mode == "full" or args.virtual:
+                if sensors:
+                    f_str = "--" if sensors.get("front") is None else f"{sensors['front']:.0f}"
+                    log("SENSORS", f"front {f_str} cm", throttle_key="sens", every_s=1.0)
+                else:
+                    log("WARN", "no fresh ultrasonic SENS from ESP32 (wheels stopped)",
+                        throttle_key="sens_miss", every_s=2.0)
 
             if paused:
                 robot.stop()

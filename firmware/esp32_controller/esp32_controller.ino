@@ -72,7 +72,7 @@ const int SERVO_MAX[6] = {180, 170, 180, 180, 180, 100};
 const int HOME_POSE[6] = {90, 120, 30, 60, 90, 90};
 
 const float SERVO_SPEED_DEG_S = 60.0;     // smooth motion speed
-const unsigned long DRIVE_WATCHDOG_MS = 600;
+const unsigned long DRIVE_WATCHDOG_MS = 1500;
 const unsigned long SENS_PERIOD_MS = 100;
 const unsigned long US_GAP_MS = 30;       // between pings (avoids echo crosstalk)
 const unsigned long US_TIMEOUT_US = 25000; // ~4.3 m max range
@@ -248,15 +248,17 @@ void readStream(Stream &stream, char *buf, int &len) {
 }
 
 void updateWifiClient() {
-  WiFiClient incoming = tcpServer.available();
-  if (incoming) {
-    if (tcpClient && tcpClient.connected()) tcpClient.stop();
-    tcpClient = incoming;
-    tcpClient.setNoDelay(true);
-    tcpLen = 0;
-    hadTcpClient = true;
-    Serial.println("EVT WIFI_CLIENT_CONNECTED");
-    tcpClient.println("READY");
+  if (tcpServer.hasClient()) {
+    WiFiClient incoming = tcpServer.available();
+    if (incoming) {
+      if (tcpClient && tcpClient.connected()) tcpClient.stop();
+      tcpClient = incoming;
+      tcpClient.setNoDelay(true);
+      tcpLen = 0;
+      hadTcpClient = true;
+      Serial.println("EVT WIFI_CLIENT_CONNECTED");
+      tcpClient.println("READY");
+    }
   }
   if (hadTcpClient && (!tcpClient || !tcpClient.connected())) {
     hadTcpClient = false;
@@ -298,6 +300,7 @@ void setup() {
   digitalWrite(US_TRIG_FRONT, LOW);
   pinMode(US_ECHO_FRONT, INPUT);
 
+  WiFi.setSleep(false);
   if (WIFI_AP_MODE) {
     WiFi.mode(WIFI_AP);
     WiFi.softAP(WIFI_SSID, WIFI_PASS);

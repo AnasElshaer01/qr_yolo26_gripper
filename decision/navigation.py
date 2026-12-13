@@ -24,8 +24,6 @@ class Wanderer:
     def step(self, sensors, obstacles, now):
         s = self.s
         f = self._dist(sensors, "front")
-        near = [o for o in obstacles if o["near"]]
-        vision_ahead = [o for o in near if o["zone"] == "CENTER"]
         if self.next_scan is None:
             self.next_scan = now + s.EXPLORE_SCAN_EVERY_S
 
@@ -34,20 +32,14 @@ class Wanderer:
             v = s.SPEED_TURN * self.turn_dir
             return ("TURN_LEFT" if self.turn_dir > 0 else "TURN_RIGHT"), (-v, v), "finishing avoidance turn"
 
-        blocked = f < s.US_STOP_CM or vision_ahead
-        if blocked:
-            why = f"front {f:.0f}cm" if f < s.US_STOP_CM else "camera: " + ", ".join(o["label"] for o in vision_ahead)
-            # Camera obstacles on one side push the turn the other way.
-            left_obs = sum(o["zone"] == "LEFT" for o in near)
-            right_obs = sum(o["zone"] == "RIGHT" for o in near)
-            # Re-deciding the side every turn makes the robot flip left/right
-            # forever in front of an obstacle: keep turning the same way.
+        if f < s.US_STOP_CM:
+            # Keep turning the same way while blocked so the robot doesn't jitter left/right.
             if not (self.turn_dir and now - self.turn_until < self.STICKY_TURN_S):
-                self.turn_dir = 1 if left_obs <= right_obs else -1
+                self.turn_dir = 1
             self.turn_until = now + self.MIN_TURN_S
             v = s.SPEED_TURN * self.turn_dir
             side = "LEFT" if self.turn_dir > 0 else "RIGHT"
-            return f"TURN_{side}", (-v, v), f"obstacle ahead ({why}), turning {side.lower()}"
+            return f"TURN_{side}", (-v, v), f"obstacle ahead (front {f:.0f}cm), turning {side.lower()}"
 
         # Periodic in-place scan to look around for cubes.
         if now >= self.next_scan:

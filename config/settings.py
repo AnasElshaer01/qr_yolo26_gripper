@@ -48,7 +48,7 @@ CAMERA_YAW_DEG = 0.0                      # rotation left (+) / right (-)
 # --------------------------------------------------------------------------
 MODEL_PATH = "yolo26n.pt"
 CONFIDENCE = 0.45
-USE_YOLO = True                 # False = QR-only (faster on weak laptops)
+USE_YOLO = False                # False = QR-only + front ultrasonic obstacle avoidance (fast, no false positives)
 
 # Default physical sizes; object_registry.json can override per item.  MEASURE
 QR_SIZE_MM = 40.0               # side length of the printed black QR square
@@ -153,7 +153,7 @@ SERIAL_PORT = "auto"            # used if --port is given or ESP32_HOST is None
 BAUD_RATE = 115200
 SERIAL_TIMEOUT = 0.1
 ARM_MOVE_TIMEOUT_S = 8.0        # max wait for "DONE ARM" per arm move
-SENSOR_STALE_S = 0.5            # sensor data older than this -> stop driving
+SENSOR_STALE_S = 1.5            # sensor data older than this -> stop driving
 DRIVE_RESEND_S = 0.2            # resend drive commands (firmware watchdog = 0.6 s)
 
 # --------------------------------------------------------------------------
