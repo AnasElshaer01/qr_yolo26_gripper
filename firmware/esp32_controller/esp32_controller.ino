@@ -40,11 +40,13 @@
 #include <ESP32Servo.h>
 
 // ---------------------------------------------------------------- Wi-Fi
-// AP mode (default): ESP32 creates its own Wi-Fi network at 192.168.4.1:8888.
-// Set WIFI_AP_MODE = false to join an existing router/hotspot instead.
-const bool WIFI_AP_MODE = true;
-const char *WIFI_SSID = "RobotESP32";
-const char *WIFI_PASS = "12345678";   // must be >= 8 chars for AP mode
+// STA mode (WIFI_AP_MODE = false, recommended): ESP32 joins your router or phone
+// hotspot so Windows stays connected even if the ESP32 reboots. Check Serial Monitor
+// (115200 baud) for the ESP32's IP, then run: python main.py --mode full --host <IP>
+// Set WIFI_AP_MODE = true to have the ESP32 create its own Wi-Fi AP (192.168.4.1).
+const bool WIFI_AP_MODE = false;
+const char *WIFI_SSID = "YOUR_WIFI_NAME";
+const char *WIFI_PASS = "YOUR_WIFI_PASSWORD";
 const uint16_t TCP_PORT = 8888;
 
 // ---------------------------------------------------------------- pins
@@ -72,6 +74,7 @@ const int SERVO_MAX[6] = {180, 170, 180, 180, 180, 100};
 const int HOME_POSE[6] = {90, 120, 30, 60, 90, 90};
 
 const float SERVO_SPEED_DEG_S = 60.0;     // smooth motion speed
+const float MOTOR_RAMP_RATE = 450.0;      // PWM units/sec soft-start (cuts motor startup spike)
 const unsigned long DRIVE_WATCHDOG_MS = 1500;
 const unsigned long SENS_PERIOD_MS = 100;
 const unsigned long US_GAP_MS = 30;       // between pings (avoids echo crosstalk)
@@ -86,8 +89,11 @@ bool armMoving = false;
 unsigned long lastServoUpdate = 0;
 
 ESP32PWM pwmLeft, pwmRight;
-int driveLeft = 0, driveRight = 0;
+int driveLeft = 0, driveRight = 0;        // target wheel speeds (-255..255)
+float curLeft = 0, curRight = 0;          // ramped wheel speeds applied to PWM
 unsigned long lastDriveCmd = 0;
+unsigned long lastMotorUpdate = 0;
+unsigned long lastWifiCheck = 0;
 
 float frontCm = -1;
 unsigned long lastPing = 0, lastSens = 0;
@@ -118,13 +124,35 @@ void setMotor(ESP32PWM &pwm, int en, int in1, int in2, int speed, bool invert) {
 }
 
 void applyDrive(int left, int right) {
-  driveLeft = left;
-  driveRight = right;
-  setMotor(pwmLeft, PIN_ENA, PIN_IN1, PIN_IN2, left, INVERT_LEFT);
-  setMotor(pwmRight, PIN_ENB, PIN_IN3, PIN_IN4, right, INVERT_RIGHT);
+  driveLeft = constrain(left, -255, 255);
+  driveRight = constrain(right, -255, 255);
 }
 
-void stopDrive() { applyDrive(0, 0); }
+void updateMotors() {
+  unsigned long now = millis();
+  float dt = (now - lastMotorUpdate) / 1000.0f;
+  if (dt < 0.015f) return;
+  lastMotorUpdate = now;
+
+  float maxStep = MOTOR_RAMP_RATE * dt;
+  float diffL = driveLeft - curLeft;
+  float diffR = driveRight - curRight;
+  if (fabs(diffL) > 0.5f || fabs(diffR) > 0.5f) {
+    curLeft += constrain(diffL, -maxStep, maxStep);
+    curRight += constrain(diffR, -maxStep, maxStep);
+    setMotor(pwmLeft, PIN_ENA, PIN_IN1, PIN_IN2, (int)round(curLeft), INVERT_LEFT);
+    setMotor(pwmRight, PIN_ENB, PIN_IN3, PIN_IN4, (int)round(curRight), INVERT_RIGHT);
+  }
+}
+
+void stopDrive() {
+  driveLeft = 0;
+  driveRight = 0;
+  curLeft = 0;
+  curRight = 0;
+  setMotor(pwmLeft, PIN_ENA, PIN_IN1, PIN_IN2, 0, INVERT_LEFT);
+  setMotor(pwmRight, PIN_ENB, PIN_IN3, PIN_IN4, 0, INVERT_RIGHT);
+}
 
 // ---------------------------------------------------------------- servos
 void writeServoDeg(int idx, float deg) {
@@ -248,6 +276,14 @@ void readStream(Stream &stream, char *buf, int &len) {
 }
 
 void updateWifiClient() {
+  if (!WIFI_AP_MODE && WiFi.status() != WL_CONNECTED) {
+    unsigned long now = millis();
+    if (now - lastWifiCheck >= 5000) {
+      lastWifiCheck = now;
+      Serial.println("EVT WIFI_RECONNECTING");
+      WiFi.reconnect();
+    }
+  }
   if (tcpServer.hasClient()) {
     WiFiClient incoming = tcpServer.available();
     if (incoming) {
@@ -300,6 +336,7 @@ void setup() {
   digitalWrite(US_TRIG_FRONT, LOW);
   pinMode(US_ECHO_FRONT, INPUT);
 
+  WiFi.persistent(false);
   WiFi.setSleep(false);
   if (WIFI_AP_MODE) {
     WiFi.mode(WIFI_AP);
@@ -307,16 +344,22 @@ void setup() {
     Serial.printf("WIFI AP '%s' IP %s:%u\n", WIFI_SSID, WiFi.softAPIP().toString().c_str(), TCP_PORT);
   } else {
     WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASS);
     unsigned long t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) {
       delay(250);
     }
-    Serial.printf("WIFI STA IP %s:%u\n", WiFi.localIP().toString().c_str(), TCP_PORT);
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.printf("WIFI STA IP %s:%u\n", WiFi.localIP().toString().c_str(), TCP_PORT);
+    } else {
+      Serial.println("WIFI STA connecting in background...");
+    }
   }
   tcpServer.begin();
   tcpServer.setNoDelay(true);
 
+  lastMotorUpdate = millis();
   lastServoUpdate = millis();
   Serial.println("READY");
 }
@@ -326,5 +369,6 @@ void loop() {
   updateWifiClient();
   updateUltrasonic();
   safetyChecks();
+  updateMotors();
   updateServos();
 }
